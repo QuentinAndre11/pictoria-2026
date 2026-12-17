@@ -1,0 +1,17 @@
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Données et artefacts (les données restent dans /mnt/c/.../hackhaton/data)
+data/
+outputs/
+runs/
+*.pt
+*.onnx
+*.jpg
+*.png
