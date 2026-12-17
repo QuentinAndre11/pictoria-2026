@@ -23,6 +23,7 @@ puis, pour chaque personne et dans l'ordre du dossier : `personne` (forme standa
 Utilisation :
     uv run python scripts/arkindex_metadata.py                   # simulation + rapport CSV
     uv run python scripts/arkindex_metadata.py --apply --limit 5 # essai sur 5 pages
+    uv run python scripts/arkindex_metadata.py --apply --pages FRAN_0610_0000010_L.jpg
     uv run python scripts/arkindex_metadata.py --apply           # écrit dans Arkindex
     uv run python scripts/arkindex_metadata.py --apply --update  # supprime aussi les valeurs obsolètes
 
@@ -162,6 +163,10 @@ def load_dossiers(json_path: Path, dossier_spec, warnings: list[str]) -> list[Do
         meta = to_meta(rec, dossier_spec)
         for p in rec["personnes"]:
             meta += [Meta(k, p[k]) for k in PERSONNE_FIELDS if p.get(k)]
+        # Arkindex refuse deux métadonnées identiques (même nom, même valeur) sur un élément :
+        # ex. `nom=SABRAN` pour les 4 SABRAN d'un dossier. On garde la première occurrence.
+        seen: set[tuple[str, str]] = set()
+        meta = [m for m in meta if not (m.key() in seen or seen.add(m.key()))]
         dossiers.append(Dossier(rec["fonds"], rec["repertoire"], label, first, last, meta))
     return dossiers
 
@@ -280,6 +285,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="écrire réellement dans Arkindex (sinon simulation)")
     parser.add_argument("--update", action="store_true", help="avec --apply : supprimer les valeurs obsolètes")
     parser.add_argument("--limit", type=int, help="ne traiter que les N premières pages (pour tester)")
+    parser.add_argument("--pages", nargs="+", metavar="NOM", help="ne traiter que ces pages (noms d'image)")
     parser.add_argument("--workers", type=int, default=4, help="requêtes parallèles (défaut : 4)")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT, help="chemin du rapport CSV")
     args = parser.parse_args()
@@ -306,7 +312,14 @@ def main() -> int:
     known_prefixes = {d.first[0] for d in mapping.values()}
     orphans = sorted(n for n in pages if n not in mapping and (p := parse_image(n)) and p[0] in known_prefixes)
 
-    names = sorted(mapping)[: args.limit] if args.limit else sorted(mapping)
+    names = sorted(mapping)
+    if args.pages:
+        unknown = sorted(set(args.pages) - set(mapping))
+        if unknown:
+            print(f"ATTENTION : pages absentes ou non rattachées : {unknown}", file=sys.stderr)
+        names = [n for n in names if n in set(args.pages)]
+    if args.limit:
+        names = names[: args.limit]
     rows, jobs = [], []
     for name in names:
         d, el = mapping[name], pages[name]
