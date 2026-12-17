@@ -1,14 +1,25 @@
-"""Normalise les CSV de métadonnées : une ligne par personne, noms et prénoms séparés.
+"""Normalise les CSV de métadonnées en JSON : un objet par dossier, avec la liste des personnes.
 
 Entrées (dans le dossier de données) :
     02_Emigres_Revolution_française/2_emigres.csv
     06_Fichier_Central_Surete/Fichier_Central_Sureté_metadonnees.csv
 Sorties (à côté des originaux, donc hors du dépôt) :
-    02_Emigres_Revolution_française/2_emigres_normalized.csv
-    06_Fichier_Central_Surete/6_surete_normalized.csv
+    02_Emigres_Revolution_française/2_emigres_normalized.json
+    06_Fichier_Central_Surete/6_surete_normalized.json
 
-Une ligne = une personne d'un dossier (`personne_rang` 1..`nb_personnes`) ; les colonnes du
-dossier sont répétées. La colonne `anomalies` signale les problèmes détectés.
+Chaque fichier est une liste de dossiers :
+    {"cote": ..., "description": ..., "premiere_image": ..., "derniere_image": ..., "nbre_vues": ...,
+     "personnes": [{"personne": "SABRAN, Jules César", "nom": "SABRAN", "prenom": "Jules César"}, ...],
+     "anomalies": [...]}
+Champs d'une personne (les vides sont omis) : `personne` (forme standard, cf. `personne_label`),
+`nom` (capitales), `prenom`, `variante_nom`, `variante_prenom`, `surnom`, `particule`,
+`date_debut`, `date_fin` (Sûreté) ; `mention` (émigrés : épouse, veuve, née).
+Les dates sont au format JJ/MM/AAAA. La source ne donne que des années : le début devient
+le 01/01 et la fin le 31/12 de l'année.
+
+Fonctions principales pour une personne de la Sûreté :
+    normalize_personne_surete(texte, date_debut, date_fin) -> champs normalisés
+    personne_json(champs) -> entrée JSON, avec la forme standard dans `personne`
 
 Utilisation :
     uv run python scripts/normalize_metadata.py [--data-dir DOSSIER]
@@ -17,6 +28,7 @@ Utilisation :
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 from collections import Counter
@@ -29,8 +41,8 @@ EMIGRES_DIR = Path("02_Emigres_Revolution_française")
 SURETE_DIR = Path("06_Fichier_Central_Surete")
 EMIGRES_CSV = EMIGRES_DIR / "2_emigres.csv"
 SURETE_CSV = SURETE_DIR / "Fichier_Central_Sureté_metadonnees.csv"
-EMIGRES_OUT = EMIGRES_DIR / "2_emigres_normalized.csv"
-SURETE_OUT = SURETE_DIR / "6_surete_normalized.csv"
+EMIGRES_OUT = EMIGRES_DIR / "2_emigres_normalized.json"
+SURETE_OUT = SURETE_DIR / "6_surete_normalized.json"
 
 DEPARTEMENTS = {"F_7_4954_3_BouchesduRhone": "Bouches-du-Rhône", "F_7_5618_Seine": "Seine"}
 
@@ -51,6 +63,68 @@ def ws(value) -> str | None:
         return None
     text = " ".join(str(value).split())
     return text or None
+
+
+def compact(d: dict) -> dict:
+    """Retire les champs vides (None, NaN, chaîne vide), garde les listes."""
+    return {k: v for k, v in d.items()
+            if isinstance(v, list) or not (v is None or (isinstance(v, float) and pd.isna(v)) or v == "")}
+
+
+def annee_vers_date(annee, fin: bool = False) -> str | None:
+    """1934 -> « 01/01/1934 » (début) ou « 31/12/1934 » (fin)."""
+    if annee is None or (isinstance(annee, float) and pd.isna(annee)):
+        return None
+    return f"{'31/12' if fin else '01/01'}/{int(annee):04d}"
+
+
+def personne_label(p: dict) -> str:
+    """Forme standard d'une personne ; les parties entre parenthèses absentes sont omises.
+
+    NOM (PARTICULE) (VARIANTE_NOM), prénoms (variante_prenom) (dit surnom) (date_debut - date_fin)
+    ex. « GASTALDETTI (GOSTALDETTI), Eugène », « GABBA, Piétro (dit Périno) (01/01/1920 - 31/12/1921) »
+    """
+    label = p.get("nom", "")
+    for key in ("particule", "variante_nom"):
+        if p.get(key):
+            label += f" ({p[key].replace(' | ', ' / ')})"
+    if p.get("prenom"):
+        label += f", {p['prenom']}"
+    if p.get("variante_prenom"):
+        label += f" ({p['variante_prenom'].replace(' | ', ' / ')})"
+    if p.get("surnom"):
+        label += f" (dit {p['surnom'].replace(' | ', ' / ')})"
+    if p.get("date_debut") or p.get("date_fin"):
+        label += f" ({p.get('date_debut', '?')} - {p.get('date_fin', '?')})"
+    return label
+
+
+PERSONNE_KEYS = ("personne", "nom", "prenom", "particule", "variante_nom", "variante_prenom",
+                 "surnom", "mention", "date_debut", "date_fin")
+
+
+def personne_json(champs: dict) -> dict:
+    """Entrée JSON d'une personne à partir de ses champs normalisés : ordre fixe, vides omis,
+    et forme standard dans `personne`."""
+    p = compact(champs)
+    p["personne"] = personne_label(p)
+    return {k: p[k] for k in PERSONNE_KEYS if k in p}
+
+
+def load_dossiers(path: Path) -> list[dict]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def personnes_df(dossiers: list[dict]) -> pd.DataFrame:
+    """Vue à plat (une ligne par personne) pour l'analyse."""
+    rows = []
+    for d in dossiers:
+        base = {k: v for k, v in d.items() if k not in ("personnes", "anomalies")}
+        base["anomalies"] = " ; ".join(d.get("anomalies", []))
+        base["nb_personnes"] = len(d["personnes"])
+        for rang, p in enumerate(d["personnes"], 1):
+            rows.append({**base, "personne_rang": rang, **p})
+    return pd.DataFrame(rows)
 
 
 def clean_image_name(raw) -> str:
@@ -91,10 +165,10 @@ def parse_emigre(person: str) -> dict:
     m = re.match(r"^(.*?)\s+dit\s+(.+)$", nom, re.IGNORECASE)
     if m:
         nom, surnom = m[1].strip(), m[2].strip()
-    return {"nom": nom, "prenom": prenom, "surnom": surnom, "mention": mention}
+    return compact({"nom": nom.upper(), "prenom": prenom, "surnom": surnom, "mention": mention})
 
 
-def normalize_emigres(data_dir: Path) -> pd.DataFrame:
+def normalize_emigres(data_dir: Path) -> list[dict]:
     df = pd.read_csv(data_dir / EMIGRES_CSV, dtype=str)
     df["image_brute"] = df["image"]
     df["image"] = df["image"].map(clean_image_name)
@@ -128,30 +202,22 @@ def normalize_emigres(data_dir: Path) -> pd.DataFrame:
             if r["image"] in NOTES_MANUELLES:
                 notes.append(NOTES_MANUELLES[r["image"]])
             derniere, nb = fins.get(r["image"], (None, None))
-            dossiers.append({**r.to_dict(), "derniere_image": derniere, "nbre_vues": nb, "anomalies": " ; ".join(notes)})
-
-    rows = []
-    for d in dossiers:
-        persons = [p for p in str(d["description"]).split("|") if p.strip()]
-        for rang, person in enumerate(persons, 1):
-            rows.append({
+            dossiers.append(compact({
                 "fonds": "Émigrés (Révolution française)",
-                "repertoire": d["repertoire"],
-                "departement": DEPARTEMENTS.get(d["repertoire"]),
-                "cote": d["cote"],
-                "article": d["article"],
-                "numero_dossier": d["numero_dossier"],
-                "premiere_image": d["image"],
-                "derniere_image": d["derniere_image"],
-                "nbre_vues": d["nbre_vues"],
-                "nb_personnes": len(persons),
-                "personne_rang": rang,
-                **parse_emigre(person),
-                "description": ws(d["description"]),
-                "url_slv": d["url_slv"],
-                "anomalies": d["anomalies"],
-            })
-    return pd.DataFrame(rows)
+                "repertoire": rep,
+                "departement": DEPARTEMENTS.get(rep),
+                "cote": ws(r["cote"]),
+                "article": r["article"],
+                "numero_dossier": r["numero_dossier"],
+                "description": ws(r["description"]),
+                "url_slv": ws(r["url_slv"]),
+                "premiere_image": r["image"],
+                "derniere_image": derniere,
+                "nbre_vues": nb,
+                "personnes": [personne_json(parse_emigre(p)) for p in str(r["description"]).split("|") if p.strip()],
+                "anomalies": notes,
+            }))
+    return dossiers
 
 
 # =========================================================================== Sûreté
@@ -166,8 +232,12 @@ def _is_nom_token(tok: str) -> bool:
     return bool(UPPER_WORD_RE.match(tok)) or tok in {"Y", "y"}
 
 
-def parse_surete_person(person: str) -> dict:
-    """`GABAI (DE) Isidore`, `GAST Gilberte Dite Fleur De Mai`, `GABBA Piétro "Périno"`…"""
+def normalize_personne_surete(person: str, date_debut: str | None = None, date_fin: str | None = None) -> dict:
+    """Découpe une personne de la Sûreté en champs normalisés.
+
+    `GABAI (DE) Isidore`, `GAST Gilberte Dite Fleur De Mai`, `GABBA Piétro "Périno"`… ;
+    les dates (JJ/MM/AAAA) sont celles du dossier.
+    """
     surnoms = re.findall(r'"([^"]+)"', person)
     p = re.sub(r'"[^"]+"', " ", person)
     p = re.sub(r"(\S)([(\[])", r"\1 \2", p)  # « GANNE(VIGIER) » -> « GANNE (VIGIER) »
@@ -208,19 +278,21 @@ def parse_surete_person(person: str) -> dict:
     if not prenom and len(var_prenom) == 1:  # « GALLAND (Louis) » : seul prénom connu
         prenom, var_prenom = var_prenom, []
 
-    return {
-        "nom": " ".join(nom) or None,
+    return compact({
+        "nom": " ".join(nom).upper() or None,
         "prenom": " ".join(prenom) or None,
         "particule": " ".join(particule) or None,
         "variante_nom": " | ".join(var_nom) or None,
         "variante_prenom": " | ".join(var_prenom) or None,
         "surnom": " | ".join(s for s in surnoms if s) or None,
-    }
+        "date_debut": date_debut,
+        "date_fin": date_fin,
+    })
 
 
-def normalize_surete(data_dir: Path) -> pd.DataFrame:
+def normalize_surete(data_dir: Path) -> list[dict]:
     df = pd.read_csv(data_dir / SURETE_CSV, dtype=str)
-    rows = []
+    dossiers = []
     for _, r in df.iterrows():
         desc = ws(r["description"]) or ""
         notes = []
@@ -234,7 +306,7 @@ def normalize_surete(data_dir: Path) -> pd.DataFrame:
         else:
             body, dates = m["body"], m["dates"]
         dm = re.fullmatch(r"\s*(\d{4})\s*-\s*(\d{4})\s*", dates)
-        date_debut, date_fin = (int(dm[1]), int(dm[2])) if dm else (None, None)
+        date_debut, date_fin = (annee_vers_date(dm[1]), annee_vers_date(dm[2], fin=True)) if dm else (None, None)
         if dm is None:
             notes.append("dates manquantes")
         if pd.isna(r["premiere_image"]):
@@ -250,30 +322,24 @@ def normalize_surete(data_dir: Path) -> pd.DataFrame:
             if p and p not in seen:
                 seen.add(p)
                 persons.append(p)
-        for rang, person in enumerate(persons, 1):
-            rows.append({
-                "fonds": "Fichier central de la Sûreté",
-                "repertoire": r["repertoire"],
-                "cote": r["cote"],
-                "versement": versement,
-                "article": article,
-                "dossier": r["dossier"],
-                "numero_dossier": " | ".join(nums) or None,
-                "premiere_image": r["premiere_image"],
-                "derniere_image": r["derniere_image"],
-                "nbre_vues": r["nbre_vues"],
-                "date_debut": date_debut,
-                "date_fin": date_fin,
-                "nb_personnes": len(persons),
-                "personne_rang": rang,
-                **parse_surete_person(person),
-                "description": ws(r["description"]),
-                "anomalies": " ; ".join(notes),
-            })
-    out = pd.DataFrame(rows)
-    for col in ("date_debut", "date_fin", "nbre_vues"):
-        out[col] = pd.to_numeric(out[col]).astype("Int64")
-    return out
+        dossiers.append(compact({
+            "fonds": "Fichier central de la Sûreté",
+            "repertoire": r["repertoire"],
+            "cote": r["cote"],
+            "versement": versement,
+            "article": article,
+            "dossier": r["dossier"],
+            "numero_dossier": " | ".join(nums) or None,
+            "description": ws(r["description"]),
+            "date_debut": date_debut,
+            "date_fin": date_fin,
+            "premiere_image": r["premiere_image"],
+            "derniere_image": r["derniere_image"],
+            "nbre_vues": int(r["nbre_vues"]) if pd.notna(r["nbre_vues"]) else None,
+            "personnes": [personne_json(normalize_personne_surete(p, date_debut, date_fin)) for p in persons],
+            "anomalies": notes,
+        }))
+    return dossiers
 
 
 # =========================================================================== main
@@ -285,14 +351,13 @@ def main() -> None:
     args = parser.parse_args()
 
     for name, func, out in (("Émigrés", normalize_emigres, EMIGRES_OUT), ("Sûreté", normalize_surete, SURETE_OUT)):
-        df = func(args.data_dir)
-        df.to_csv(args.data_dir / out, index=False)
-        n_dossiers = df["repertoire"].nunique() if name == "Sûreté" else df["premiere_image"].nunique()
-        print(f"{name} : {len(df)} personnes, {n_dossiers} dossiers -> {args.data_dir / out}")
-        anomalies = df.drop_duplicates("premiere_image" if name == "Émigrés" else "repertoire")
-        anomalies = anomalies[anomalies["anomalies"] != ""]
-        for _, a in anomalies.iterrows():
-            print(f"   ! {a['cote']} — {a['description'][:60]} : {a['anomalies']}")
+        dossiers = func(args.data_dir)
+        (args.data_dir / out).write_text(json.dumps(dossiers, ensure_ascii=False, indent=2), encoding="utf-8")
+        n_pers = sum(len(d["personnes"]) for d in dossiers)
+        print(f"{name} : {n_pers} personnes, {len(dossiers)} dossiers -> {args.data_dir / out}")
+        for d in dossiers:
+            if d["anomalies"]:
+                print(f"   ! {d['cote']} — {d['description'][:60]} : {' ; '.join(d['anomalies'])}")
 
 
 if __name__ == "__main__":

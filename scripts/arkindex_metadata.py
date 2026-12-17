@@ -1,21 +1,24 @@
-"""Ajoute aux pages Arkindex les métadonnées des CSV normalisés, à partir du nom de l'image.
+"""Ajoute aux pages Arkindex les métadonnées des JSON normalisés, à partir du nom de l'image.
 
 Chaque page du corpus porte le nom du fichier image importé (ex. `FRAN_0451_068594_L.jpg`).
 Le script rattache chaque page à un dossier, puis crée les métadonnées de ce dossier et de
 ses personnes sur l'élément `page`.
 
-Prérequis : générer les CSV normalisés avec `scripts/normalize_metadata.py`
-    02_Emigres_Revolution_française/2_emigres_normalized.csv
-    06_Fichier_Central_Surete/6_surete_normalized.csv
-(une ligne par personne ; les colonnes du dossier sont répétées).
+Prérequis : générer les JSON normalisés avec `scripts/normalize_metadata.py`
+    02_Emigres_Revolution_française/2_emigres_normalized.json
+    06_Fichier_Central_Surete/6_surete_normalized.json
+(un objet par dossier, avec la liste `personnes`).
 
 Rattachement : chaque dossier couvre la plage `premiere_image` .. `derniere_image` (incluses),
 comparée sur le numéro de l'image dans sa série (`FRAN_0451_068594_L.jpg` -> `FRAN_0451_`, 68594).
 Pour les émigrés, `derniere_image` est calculée par la normalisation (page qui précède le
 dossier suivant).
 
-Métadonnées : `page_dossier` (rang de la page dans son dossier, à partir de 1), celles du dossier, puis, pour chaque personne, `nom`, `prenom`, etc. Quand un
-dossier contient plusieurs personnes, ces métadonnées sont répétées dans l'ordre des personnes.
+Métadonnées : `page_dossier` (rang de la page dans son dossier, à partir de 1), celles du dossier
+(dont la description complète et, pour la Sûreté, `date_debut` / `date_fin` en JJ/MM/AAAA),
+puis, pour chaque personne et dans l'ordre du dossier : `personne` (forme standard, ex.
+« GASTALDETTI (GOSTALDETTI), Eugène (01/01/1920 - 31/12/1921) ») et ses champs `nom`, `prenom`,
+`variante_nom`, `variante_prenom`, `surnom`.
 
 Utilisation :
     uv run python scripts/arkindex_metadata.py                   # simulation + rapport CSV
@@ -42,7 +45,13 @@ import pandas as pd
 from tqdm import tqdm
 
 from arkindex_env import PROJECT_ROOT, get_client, get_worker_run_id
-from normalize_metadata import DEFAULT_DATA_DIR, EMIGRES_OUT, SURETE_OUT, local_image_names
+from normalize_metadata import (
+    DEFAULT_DATA_DIR,
+    EMIGRES_OUT,
+    SURETE_OUT,
+    local_image_names,
+)
+from normalize_metadata import load_dossiers as load_json
 
 # Corpus « PictorIA » sur https://pictoria-doc.huma-num.fr
 DEFAULT_CORPUS_ID = "6b9b394a-5909-4204-a02d-25d3c2f2b6e9"
@@ -50,7 +59,7 @@ DEFAULT_REPORT = PROJECT_ROOT / "outputs" / "arkindex_metadata_report.csv"
 
 IMAGE_RE = re.compile(r"^(?P<prefix>.*_)(?P<num>\d+)(?:_L)?\.jpe?g$", re.IGNORECASE)
 
-# (colonne du CSV normalisé, nom de la métadonnée, type Arkindex)
+# (clé du dossier dans le JSON normalisé, nom de la métadonnée, type Arkindex)
 EMIGRES_DOSSIER = [
     ("fonds", "fonds", "text"),
     ("departement", "departement", "text"),
@@ -64,12 +73,6 @@ EMIGRES_DOSSIER = [
     ("nbre_vues", "nbre_vues", "numeric"),
     ("nb_personnes", "nb_personnes", "numeric"),
 ]
-EMIGRES_PERSONNE = [
-    ("nom", "nom", "text"),
-    ("prenom", "prenom", "text"),
-    ("surnom", "surnom", "text"),
-    ("mention", "mention", "text"),  # « veuve MONTEIL », « épouse ROUX », « née CLAVEL »
-]
 SURETE_DOSSIER = [
     ("fonds", "fonds", "text"),
     ("repertoire", "repertoire", "text"),
@@ -77,22 +80,19 @@ SURETE_DOSSIER = [
     ("numero_dossier", "numero_dossier", "text"),
     ("description", "description", "text"),  # description complète d'origine
     ("date", "date", "date"),  # « 1934-1939 » (intervalle indexé par Arkindex) ou « 1939 »
+    ("date_debut", "date_debut", "text"),  # JJ/MM/AAAA : format non reconnu par le type `date`
+    ("date_fin", "date_fin", "text"),
     ("premiere_image", "premiere_image", "text"),
     ("derniere_image", "derniere_image", "text"),
     ("nbre_vues", "nbre_vues", "numeric"),
     ("nb_personnes", "nb_personnes", "numeric"),
 ]
-SURETE_PERSONNE = [
-    ("nom", "nom", "text"),
-    ("prenom", "prenom", "text"),
-    ("particule", "particule", "text"),
-    ("variante_nom", "variante_nom", "text"),
-    ("variante_prenom", "variante_prenom", "text"),
-    ("surnom", "surnom", "text"),
-]
-# Noms gérés par ce script (avec --update, leurs valeurs obsolètes sont supprimées).
-MANAGED_NAMES = {m for spec in (EMIGRES_DOSSIER, EMIGRES_PERSONNE, SURETE_DOSSIER, SURETE_PERSONNE)
-                 for _, m, _ in spec} | {"page_dossier", "dossier"}
+# Métadonnées envoyées pour chaque personne (clé JSON = nom de la métadonnée)
+PERSONNE_FIELDS = ("personne", "nom", "prenom", "variante_nom", "variante_prenom", "surnom")
+# Noms gérés par ce script (avec --update, leurs valeurs obsolètes sont supprimées),
+# y compris ceux des versions précédentes (mention, particule).
+MANAGED_NAMES = ({m for spec in (EMIGRES_DOSSIER, SURETE_DOSSIER) for _, m, _ in spec}
+                 | set(PERSONNE_FIELDS) | {"page_dossier", "dossier", "mention", "particule"})
 
 
 @dataclass
@@ -135,40 +135,34 @@ def norm_value(value) -> str:
         return str(value)
 
 
-def to_meta(row: pd.Series, spec) -> list[Meta]:
+def to_meta(record: dict, spec) -> list[Meta]:
     out = []
-    for col, name, mtype in spec:
-        value = row.get(col)
-        if value is None or pd.isna(value) or str(value).strip() == "":
+    for key, name, mtype in spec:
+        value = record.get(key)
+        if value is None or str(value).strip() == "":
             continue
-        value = str(value).strip()
-        if mtype == "numeric":
-            value = float(value)
-        out.append(Meta(name, value, mtype))
+        out.append(Meta(name, float(value) if mtype == "numeric" else str(value).strip(), mtype))
     return out
 
 
-def load_dossiers(csv_path: Path, dossier_spec, personne_spec, warnings: list[str]) -> list[Dossier]:
-    df = pd.read_csv(csv_path, dtype=str)
-    if "date_debut" in df:
-        same = df["date_debut"] == df["date_fin"]
-        df["date"] = (df["date_debut"] + "-" + df["date_fin"]).where(~same, df["date_debut"])
-
+def load_dossiers(json_path: Path, dossier_spec, warnings: list[str]) -> list[Dossier]:
     dossiers = []
-    for (_, _), g in df.groupby(["repertoire", "premiere_image"], sort=False, dropna=False):
-        g = g.sort_values("personne_rang", key=lambda s: s.astype(int))
-        head = g.iloc[0]
-        first, last = parse_image(head["premiere_image"]), parse_image(head["derniere_image"])
-        dossier = f" | {head['dossier']}" if pd.notna(head.get("dossier")) else ""
-        label = f"{head['cote']}{dossier} — {' | '.join(g['nom'].fillna('?'))}"
+    for rec in load_json(json_path):
+        rec = dict(rec, nb_personnes=len(rec["personnes"]))
+        if rec.get("date_debut") and rec.get("date_fin"):
+            debut, fin = rec["date_debut"][-4:], rec["date_fin"][-4:]  # années (JJ/MM/AAAA)
+            rec["date"] = debut if debut == fin else f"{debut}-{fin}"
+        first, last = parse_image(rec.get("premiere_image", "")), parse_image(rec.get("derniere_image", ""))
+        dossier = f" | {rec['dossier']}" if rec.get("dossier") else ""
+        label = f"{rec['cote']}{dossier} — {' | '.join(p.get('nom', '?') for p in rec['personnes'])}"
         if first is None or last is None or first[0] != last[0]:
-            if pd.notna(head["premiere_image"]):
+            if rec.get("premiere_image"):
                 warnings.append(f"plage d'images inutilisable, dossier ignoré : {label}")
             continue
-        meta = to_meta(head, dossier_spec)
-        for _, person in g.iterrows():
-            meta += to_meta(person, personne_spec)
-        dossiers.append(Dossier(head["fonds"], head["repertoire"], label, first, last, meta))
+        meta = to_meta(rec, dossier_spec)
+        for p in rec["personnes"]:
+            meta += [Meta(k, p[k]) for k in PERSONNE_FIELDS if p.get(k)]
+        dossiers.append(Dossier(rec["fonds"], rec["repertoire"], label, first, last, meta))
     return dossiers
 
 
@@ -295,8 +289,8 @@ def main() -> int:
             sys.exit(f"{path} introuvable : lancer d'abord scripts/normalize_metadata.py")
 
     warnings: list[str] = []
-    dossiers = load_dossiers(args.data_dir / EMIGRES_OUT, EMIGRES_DOSSIER, EMIGRES_PERSONNE, warnings)
-    dossiers += load_dossiers(args.data_dir / SURETE_OUT, SURETE_DOSSIER, SURETE_PERSONNE, warnings)
+    dossiers = load_dossiers(args.data_dir / EMIGRES_OUT, EMIGRES_DOSSIER, warnings)
+    dossiers += load_dossiers(args.data_dir / SURETE_OUT, SURETE_DOSSIER, warnings)
 
     cli = get_client()
     worker_run_id = get_worker_run_id()
