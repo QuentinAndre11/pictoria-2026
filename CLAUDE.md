@@ -10,7 +10,7 @@ Dépôt : `git@github.com:QuentinAndre11/pictoria-2026.git` (branche `main`). Le
 
 ## Environnement Python
 
-Le projet est géré avec `uv` (Python 3.12, `pyproject.toml` + `uv.lock`). Le GPU de la machine est une RTX 3050 6 Go.
+Le projet est géré avec `uv` (Python épinglé à 3.12 via `requires-python = "==3.12.*"` dans `pyproject.toml`, + `uv.lock`). Le GPU de la machine est une RTX 3050 6 Go.
 
 ```bash
 uv sync                      # dépendances de base (client Arkindex, pandas, pillow, dotenv, ipykernel)
@@ -19,7 +19,7 @@ uv sync --extra ner          # + transformers
 uv sync --all-extras         # tout
 uv add <paquet>              # ajouter une dépendance (ou --optional <extra> <paquet>)
 uv run python script.py      # exécuter dans l'environnement
-```
+```text
 
 Panoptic est une application autonome dont les dépendances sont lourdes. Ne pas l'ajouter au `pyproject.toml` : l'installer à part avec `uv tool install panoptic`, puis le lancer avec `panoptic`.
 
