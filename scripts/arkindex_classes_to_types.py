@@ -13,6 +13,8 @@ réutilisés ; les autres sont créés (le nom affiché est celui de la classe).
 Utilisation :
     uv run python scripts/arkindex_classes_to_types.py           # simulation
     uv run python scripts/arkindex_classes_to_types.py --apply   # écrit dans Arkindex
+    uv run python scripts/arkindex_classes_to_types.py --apply --delete-empty-type empreinte
+        # supprime aussi un type devenu inutile (refusé s'il porte encore des éléments)
 
 Idempotent : une fois converties, les zones n'ont plus le type source et ne sont plus traitées.
 """
@@ -47,11 +49,14 @@ def main() -> int:
     parser.add_argument("--corpus", default=DEFAULT_CORPUS_ID, help="ID du corpus Arkindex (défaut : PictorIA)")
     parser.add_argument("--source-type", default="image", help="type actuel des zones annotées (défaut : image)")
     parser.add_argument("--apply", action="store_true", help="écrire réellement dans Arkindex (sinon simulation)")
+    parser.add_argument("--delete-empty-type", nargs="+", default=[], metavar="SLUG",
+                        help="types à supprimer, seulement s'ils n'ont aucun élément")
     parser.add_argument("--workers", type=int, default=8, help="requêtes parallèles (défaut : 8)")
     args = parser.parse_args()
 
     cli = get_client()
-    existing_types = {t["slug"] for t in cli.request("RetrieveCorpus", id=args.corpus)["types"]}
+    corpus_types = {t["slug"]: t for t in cli.request("RetrieveCorpus", id=args.corpus)["types"]}
+    existing_types = set(corpus_types)
 
     # ListElements ne renvoie pas les classifications : il faut lire chaque élément.
     ids = [e["id"] for e in cli.paginate("ListElements", corpus=args.corpus, type=args.source_type, page_size=500)]
@@ -83,8 +88,21 @@ def main() -> int:
     for reason, n in skipped.items():
         print(f"  {n:4d}  ignorés : {reason}")
 
+    to_delete = []
+    for slug in args.delete_empty_type:
+        if slug not in corpus_types:
+            print(f"  type {slug!r} absent du corpus", file=sys.stderr)
+        elif slug in CLASS_TO_TYPE.values() or slug == args.source_type:
+            sys.exit(f"Refus : le type {slug!r} est utilisé par la conversion")
+        elif next(iter(cli.paginate("ListElements", corpus=args.corpus, type=slug, page_size=1)), None):
+            print(f"  type {slug!r} non vide : conservé", file=sys.stderr)
+        else:
+            to_delete.append(corpus_types[slug])
+            print(f"  type vide à supprimer : {slug}")
+
     if not args.apply:
-        print(f"\nSimulation : {len(to_create)} types à créer, {len(plan)} éléments à convertir. "
+        print(f"\nSimulation : {len(to_create)} types à créer, {len(to_delete)} à supprimer, "
+              f"{len(plan)} éléments à convertir. "
               "Relancer avec --apply pour écrire dans Arkindex.")
         return 0
 
@@ -97,6 +115,10 @@ def main() -> int:
     def convert(item):
         el, slug = item
         cli.request("PartialUpdateElement", id=el["id"], body={"type": slug})
+
+    for t in to_delete:
+        cli.request("DestroyElementType", id=t["id"])
+        print(f"Type supprimé : {t['slug']} ({t['display_name']})")
 
     errors = 0
     with ThreadPoolExecutor(args.workers) as pool:
