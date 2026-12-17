@@ -19,7 +19,7 @@ uv sync --extra ner          # + transformers
 uv sync --all-extras         # tout
 uv add <paquet>              # ajouter une dépendance (ou --optional <extra> <paquet>)
 uv run python script.py      # exécuter dans l'environnement
-```text
+```
 
 Panoptic est une application autonome dont les dépendances sont lourdes. Ne pas l'ajouter au `pyproject.toml` : l'installer à part avec `uv tool install panoptic`, puis le lancer avec `panoptic`.
 
@@ -36,7 +36,7 @@ Identifiants Arkindex dans `.env` : `ARKINDEX_URL`, `ARKINDEX_TOKEN`, `ARKINDEX_
 
 Les données sont **hors du dépôt**, sur le disque Windows. Nous sommes dans WSL, donc le chemin est :
 
-```
+```text
 /mnt/c/Users/quent/Desktop/hackhaton/data      # (= C:\Users\quent\Desktop\hackhaton\data)
 ```
 

@@ -1,17 +1,51 @@
 # Secrets
 .env
+.env.*
 
-# Python
+# Python / uv
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
 .ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# Données et artefacts (les données restent dans /mnt/c/.../hackhaton/data)
+# Éditeurs / OS (y compris fichiers Windows présents dans les données)
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+.~lock.*#
+
+# Données (elles restent dans /mnt/c/Users/quent/Desktop/hackhaton/data)
 data/
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+*.xlsx
+
+# Exports Arkindex (SQLite) et bases locales
+*.sqlite
+*.sqlite3
+*.db
+
+# Entraînement / modèles (YOLO, transformers)
 outputs/
 runs/
+datasets/
+wandb/
 *.pt
+*.pth
 *.onnx
-*.jpg
-*.png
+*.safetensors
+*.ckpt
+
+# Projets Panoptic
+panoptic/
