@@ -1,26 +1,29 @@
-"""Ajoute aux pages Arkindex les métadonnées des CSV, en s'appuyant sur le nom de l'image.
+"""Ajoute aux pages Arkindex les métadonnées des CSV normalisés, à partir du nom de l'image.
 
 Chaque page du corpus porte le nom du fichier image importé (ex. `FRAN_0451_068594_L.jpg`).
-Le script rattache chaque page à une ligne de CSV, puis crée les métadonnées correspondantes
-sur l'élément `page`.
+Le script rattache chaque page à un dossier, puis crée les métadonnées de ce dossier et de
+ses personnes sur l'élément `page`.
 
-Règles de rattachement (cf. CLAUDE.md) :
-- Émigrés (`2_emigres.csv`) : une ligne par dossier, `image` = première page. Dans une même
-  série (préfixe du nom), une page appartient au dernier dossier dont la première image est
-  <= à elle. Les pages placées avant le premier dossier ne sont rattachées à rien.
-- Sûreté (`Fichier_Central_Sureté_metadonnees.csv`) : chaque dossier couvre la plage
-  `premiere_image` .. `derniere_image` (bornes incluses).
+Prérequis : générer les CSV normalisés avec `scripts/normalize_metadata.py`
+    02_Emigres_Revolution_française/2_emigres_normalized.csv
+    06_Fichier_Central_Surete/6_surete_normalized.csv
+(une ligne par personne ; les colonnes du dossier sont répétées).
 
-Les noms sont comparés sur leur numéro (`FRAN_0451_068594_L.jpg` -> série `FRAN_0451_`, n° 68594).
-La liste des pages vient d'Arkindex : les images n'ont pas besoin d'être présentes en local,
-seuls les CSV sont lus.
+Rattachement : chaque dossier couvre la plage `premiere_image` .. `derniere_image` (incluses),
+comparée sur le numéro de l'image dans sa série (`FRAN_0451_068594_L.jpg` -> `FRAN_0451_`, 68594).
+Pour les émigrés, `derniere_image` est calculée par la normalisation (page qui précède le
+dossier suivant).
+
+Métadonnées : `page_dossier` (rang de la page dans son dossier, à partir de 1), celles du dossier, puis, pour chaque personne, `nom`, `prenom`, etc. Quand un
+dossier contient plusieurs personnes, ces métadonnées sont répétées dans l'ordre des personnes.
 
 Utilisation :
-    uv run python scripts/arkindex_metadata.py            # simulation + rapport CSV
-    uv run python scripts/arkindex_metadata.py --apply    # écrit dans Arkindex
-    uv run python scripts/arkindex_metadata.py --apply --update   # corrige aussi les valeurs différentes
+    uv run python scripts/arkindex_metadata.py                   # simulation + rapport CSV
+    uv run python scripts/arkindex_metadata.py --apply --limit 5 # essai sur 5 pages
+    uv run python scripts/arkindex_metadata.py --apply           # écrit dans Arkindex
+    uv run python scripts/arkindex_metadata.py --apply --update  # supprime aussi les valeurs obsolètes
 
-Le script est idempotent : une métadonnée qui existe déjà avec le même nom n'est pas recréée.
+Idempotent : une métadonnée (même nom, même valeur) déjà présente n'est pas recréée.
 """
 
 from __future__ import annotations
@@ -32,181 +35,201 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 import pandas as pd
 from tqdm import tqdm
 
 from arkindex_env import PROJECT_ROOT, get_client, get_worker_run_id
+from normalize_metadata import DEFAULT_DATA_DIR, EMIGRES_OUT, SURETE_OUT, local_image_names
 
 # Corpus « PictorIA » sur https://pictoria-doc.huma-num.fr
 DEFAULT_CORPUS_ID = "6b9b394a-5909-4204-a02d-25d3c2f2b6e9"
-DEFAULT_DATA_DIR = Path("/mnt/c/Users/quent/Desktop/hackhaton/data")
-EMIGRES_CSV = Path("02_Emigres_Revolution_française") / "2_emigres.csv"
-SURETE_CSV = Path("06_Fichier_Central_Surete") / "Fichier_Central_Sureté_metadonnees.csv"
 DEFAULT_REPORT = PROJECT_ROOT / "outputs" / "arkindex_metadata_report.csv"
 
 IMAGE_RE = re.compile(r"^(?P<prefix>.*_)(?P<num>\d+)(?:_L)?\.jpe?g$", re.IGNORECASE)
+
+# (colonne du CSV normalisé, nom de la métadonnée, type Arkindex)
+EMIGRES_DOSSIER = [
+    ("fonds", "fonds", "text"),
+    ("departement", "departement", "text"),
+    ("repertoire", "repertoire", "text"),
+    ("cote", "cote", "text"),
+    ("numero_dossier", "numero_dossier", "text"),
+    ("description", "description", "text"),  # description complète d'origine
+    ("url_slv", "url_slv", "url"),
+    ("premiere_image", "premiere_image", "text"),
+    ("derniere_image", "derniere_image", "text"),
+    ("nbre_vues", "nbre_vues", "numeric"),
+    ("nb_personnes", "nb_personnes", "numeric"),
+]
+EMIGRES_PERSONNE = [
+    ("nom", "nom", "text"),
+    ("prenom", "prenom", "text"),
+    ("surnom", "surnom", "text"),
+    ("mention", "mention", "text"),  # « veuve MONTEIL », « épouse ROUX », « née CLAVEL »
+]
+SURETE_DOSSIER = [
+    ("fonds", "fonds", "text"),
+    ("repertoire", "repertoire", "text"),
+    ("cote", "cote", "text"),
+    ("numero_dossier", "numero_dossier", "text"),
+    ("description", "description", "text"),  # description complète d'origine
+    ("date", "date", "date"),  # « 1934-1939 » (intervalle indexé par Arkindex) ou « 1939 »
+    ("premiere_image", "premiere_image", "text"),
+    ("derniere_image", "derniere_image", "text"),
+    ("nbre_vues", "nbre_vues", "numeric"),
+    ("nb_personnes", "nb_personnes", "numeric"),
+]
+SURETE_PERSONNE = [
+    ("nom", "nom", "text"),
+    ("prenom", "prenom", "text"),
+    ("particule", "particule", "text"),
+    ("variante_nom", "variante_nom", "text"),
+    ("variante_prenom", "variante_prenom", "text"),
+    ("surnom", "surnom", "text"),
+]
+# Noms gérés par ce script (avec --update, leurs valeurs obsolètes sont supprimées).
+MANAGED_NAMES = {m for spec in (EMIGRES_DOSSIER, EMIGRES_PERSONNE, SURETE_DOSSIER, SURETE_PERSONNE)
+                 for _, m, _ in spec} | {"page_dossier", "dossier"}
 
 
 @dataclass
 class Meta:
     name: str
     value: str | float
-    type: str = "text"  # text, markdown, date, location, reference, numeric, url
+    type: str = "text"
 
     def as_api(self) -> dict:
         return {"type": self.type, "name": self.name, "value": self.value}
 
+    def key(self) -> tuple[str, str]:
+        return self.name, norm_value(self.value)
+
 
 @dataclass
-class Assignment:
+class Dossier:
     fonds: str
     repertoire: str
-    description: str
+    label: str
+    first: tuple[str, int]
+    last: tuple[str, int]
     metadata: list[Meta] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- utilitaires
 
 
-def parse_image(name: str) -> tuple[str, int] | None:
-    """`FRAN_0451_068594_L.jpg` -> ('FRAN_0451_', 68594) ; None si le nom ne suit pas le motif."""
-    m = IMAGE_RE.match(name.strip())
+def parse_image(name) -> tuple[str, int] | None:
+    m = IMAGE_RE.match(str(name).strip())
     return (m["prefix"], int(m["num"])) if m else None
 
 
-def clean_image_name(raw) -> str:
-    """Corrige les cellules abîmées, ex. `FRAN_0451_069546_L | http:.jpg`."""
-    name = str(raw).split("|")[0].strip()
-    if not name.lower().endswith((".jpg", ".jpeg")):
-        name += ".jpg"
-    return name
+def norm_value(value) -> str:
+    """Représentation comparable : 5, 5.0 et '5' sont égaux."""
+    try:
+        f = float(value)
+        return str(int(f)) if f.is_integer() else str(f)
+    except (TypeError, ValueError):
+        return str(value)
 
 
-def clean_text(value) -> str | None:
-    if value is None or pd.isna(value):
-        return None
-    text = " ".join(str(value).split())  # normalise espaces insécables et retours à la ligne
-    return text or None
-
-
-def build_meta(row: pd.Series, spec: list[tuple[str, str, str]]) -> list[Meta]:
-    """spec = [(colonne_csv, nom_metadonnee, type)] ; les cellules vides sont ignorées."""
+def to_meta(row: pd.Series, spec) -> list[Meta]:
     out = []
     for col, name, mtype in spec:
-        value = clean_text(row.get(col))
-        if value is None:
+        value = row.get(col)
+        if value is None or pd.isna(value) or str(value).strip() == "":
             continue
+        value = str(value).strip()
         if mtype == "numeric":
-            try:
-                value = float(value)
-            except ValueError:
-                mtype = "text"
+            value = float(value)
         out.append(Meta(name, value, mtype))
     return out
 
 
-# --------------------------------------------------------------------------- mappings
-
-
-EMIGRES_SPEC = [
-    ("repertoire", "repertoire", "text"),
-    ("cote", "cote", "text"),
-    ("description", "description", "text"),
-    ("url_slv", "url_slv", "url"),
-    ("image", "premiere_image", "text"),
-]
-
-SURETE_SPEC = [
-    ("repertoire", "repertoire", "text"),
-    ("cote", "cote", "text"),
-    ("dossier", "dossier", "text"),
-    ("description", "description", "text"),
-    ("nbre_vues", "nbre_vues", "numeric"),
-    ("premiere_image", "premiere_image", "text"),
-    ("derniere_image", "derniere_image", "text"),
-]
-
-
-def map_emigres(csv_path: Path, pages: dict[str, int], warnings: list[str]) -> dict[str, Assignment]:
-    """Un dossier va de son `image` jusqu'à la page qui précède le dossier suivant (même série)."""
-    fonds = "Émigrés (Révolution française)"
+def load_dossiers(csv_path: Path, dossier_spec, personne_spec, warnings: list[str]) -> list[Dossier]:
     df = pd.read_csv(csv_path, dtype=str)
-    df["image"] = df["image"].map(clean_image_name)
+    if "date_debut" in df:
+        same = df["date_debut"] == df["date_fin"]
+        df["date"] = (df["date_debut"] + "-" + df["date_fin"]).where(~same, df["date_debut"])
 
-    by_prefix: dict[str, list[tuple[int, pd.Series]]] = defaultdict(list)
-    for _, row in df.iterrows():
-        parsed = parse_image(row["image"])
-        if parsed is None:
-            warnings.append(f"[émigrés] nom d'image illisible : {row['image']!r} ({row['cote']})")
-            continue
-        if row["image"] not in pages:
-            warnings.append(
-                f"[émigrés] première image absente d'Arkindex : {row['image']} ({row['cote']}) "
-                "-> ce dossier ne reçoit aucune page"
-            )
-        by_prefix[parsed[0]].append((parsed[1], row))
-
-    pages_by_prefix = _pages_by_prefix(pages)
-    result: dict[str, Assignment] = {}
-    for prefix, starts in by_prefix.items():
-        starts.sort(key=lambda t: t[0])  # le CSV n'est pas toujours trié
-        nums = [n for n, _ in starts]
-        for num, page_name in pages_by_prefix.get(prefix, []):
-            i = bisect_right(nums, num) - 1
-            if i < 0:
-                continue  # page avant le premier dossier
-            row = starts[i][1]
-            meta = [Meta("fonds", fonds)] + build_meta(row, EMIGRES_SPEC)
-            result[page_name] = Assignment(fonds, row["repertoire"], clean_text(row["description"]) or "", meta)
-    return result
-
-
-def map_surete(csv_path: Path, pages: dict[str, int], warnings: list[str]) -> dict[str, Assignment]:
-    """Chaque dossier couvre la plage premiere_image..derniere_image (incluses)."""
-    fonds = "Fichier central de la Sûreté"
-    df = pd.read_csv(csv_path, dtype=str).dropna(subset=["premiere_image", "derniere_image"])
-
-    ranges: dict[str, list[tuple[int, int, pd.Series]]] = defaultdict(list)
-    for _, row in df.iterrows():
-        first, last = parse_image(row["premiere_image"]), parse_image(row["derniere_image"])
+    dossiers = []
+    for (_, _), g in df.groupby(["repertoire", "premiere_image"], sort=False, dropna=False):
+        g = g.sort_values("personne_rang", key=lambda s: s.astype(int))
+        head = g.iloc[0]
+        first, last = parse_image(head["premiere_image"]), parse_image(head["derniere_image"])
+        dossier = f" | {head['dossier']}" if pd.notna(head.get("dossier")) else ""
+        label = f"{head['cote']}{dossier} — {' | '.join(g['nom'].fillna('?'))}"
         if first is None or last is None or first[0] != last[0]:
-            warnings.append(f"[sûreté] plage illisible pour {row['repertoire']}")
+            if pd.notna(head["premiere_image"]):
+                warnings.append(f"plage d'images inutilisable, dossier ignoré : {label}")
             continue
-        ranges[first[0]].append((first[1], last[1], row))
-
-    pages_by_prefix = _pages_by_prefix(pages)
-    result: dict[str, Assignment] = {}
-    for prefix, items in ranges.items():
-        items.sort(key=lambda t: t[0])
-        starts = [a for a, _, _ in items]
-        for num, page_name in pages_by_prefix.get(prefix, []):
-            i = bisect_right(starts, num) - 1
-            if i < 0 or num > items[i][1]:
-                continue  # hors de toute plage
-            row = items[i][2]
-            meta = [Meta("fonds", fonds)] + build_meta(row, SURETE_SPEC)
-            result[page_name] = Assignment(fonds, row["repertoire"], clean_text(row["description"]) or "", meta)
-    return result
+        meta = to_meta(head, dossier_spec)
+        for _, person in g.iterrows():
+            meta += to_meta(person, personne_spec)
+        dossiers.append(Dossier(head["fonds"], head["repertoire"], label, first, last, meta))
+    return dossiers
 
 
-def _pages_by_prefix(pages: dict) -> dict[str, list[tuple[int, str]]]:
-    out: dict[str, list[tuple[int, str]]] = defaultdict(list)
+def assign_pages(dossiers: list[Dossier], pages: dict) -> tuple[dict[str, Dossier], list[str]]:
+    """{nom de page: dossier} ; signale les chevauchements de plages."""
+    by_prefix: dict[str, list[Dossier]] = defaultdict(list)
+    for d in dossiers:
+        by_prefix[d.first[0]].append(d)
+    for lst in by_prefix.values():
+        lst.sort(key=lambda d: d.first[1])
+
+    problems = []
+    for lst in by_prefix.values():
+        for a, b in pairwise(lst):
+            if b.first[1] <= a.last[1]:
+                problems.append(f"plages qui se chevauchent : {a.label} / {b.label}")
+
+    mapping = {}
+    starts = {p: [d.first[1] for d in lst] for p, lst in by_prefix.items()}
     for name in pages:
         parsed = parse_image(name)
-        if parsed:
-            out[parsed[0]].append((parsed[1], name))
-    for lst in out.values():
-        lst.sort()
-    return out
+        if not parsed or parsed[0] not in by_prefix:
+            continue
+        lst = by_prefix[parsed[0]]
+        i = bisect_right(starts[parsed[0]], parsed[1]) - 1
+        if i >= 0 and parsed[1] <= lst[i].last[1]:
+            mapping[name] = lst[i]
+    return mapping, problems
+
+
+def page_ranks(mapping: dict[str, Dossier], local_names: set[str]) -> dict[str, int]:
+    """Rang (1..n) de chaque page dans son dossier.
+
+    La numérotation des images a des trous : on prend donc le rang, pas l'écart au numéro de la
+    première image. On classe l'union des pages Arkindex et des images locales du dossier, pour
+    qu'une page absente d'Arkindex ne décale pas les suivantes.
+    """
+    members: dict[int, set[str]] = defaultdict(set)
+    by_id = {}
+    for name, d in mapping.items():
+        members[id(d)].add(name)
+        by_id[id(d)] = d
+    for name in local_names:
+        parsed = parse_image(name)
+        if not parsed:
+            continue
+        for key, d in by_id.items():
+            if parsed[0] == d.first[0] and d.first[1] <= parsed[1] <= d.last[1]:
+                members[key].add(name)
+                break
+    ranks = {}
+    for names in members.values():
+        for rank, name in enumerate(sorted(names, key=lambda n: parse_image(n)[1]), 1):
+            ranks[name] = rank
+    return ranks
 
 
 # --------------------------------------------------------------------------- Arkindex
 
 
 def fetch_pages(cli, corpus_id: str, element_type: str) -> dict[str, dict]:
-    """{nom: élément} pour toutes les pages du corpus, avec leurs métadonnées existantes."""
     pages: dict[str, dict] = {}
     duplicates: Counter = Counter()
     it = cli.paginate("ListElements", corpus=corpus_id, type=element_type, with_metadata=True, page_size=500)
@@ -221,38 +244,35 @@ def fetch_pages(cli, corpus_id: str, element_type: str) -> dict[str, dict]:
     return pages
 
 
-def same_value(existing, wanted: Meta) -> bool:
-    if wanted.type == "numeric":
-        try:
-            return float(existing) == float(wanted.value)
-        except (TypeError, ValueError):
-            return False
-    return str(existing) == str(wanted.value)
-
-
-def plan_element(element: dict, wanted: list[Meta]) -> tuple[list[Meta], list[tuple[dict, Meta]]]:
-    """Renvoie (à créer, à mettre à jour) en comparant au contenu actuel de l'élément."""
-    existing = {md["name"]: md for md in (element.get("metadata") or [])}
-    to_create, to_update = [], []
+def plan_element(element: dict, wanted: list[Meta]) -> tuple[list[Meta], list[dict]]:
+    """(à créer, obsolètes) en comparant les couples (nom, valeur) à l'existant."""
+    existing = list(element.get("metadata") or [])
+    remaining = Counter((md["name"], norm_value(md["value"])) for md in existing)
+    to_create = []
     for meta in wanted:
-        current = existing.get(meta.name)
-        if current is None:
+        if remaining[meta.key()] > 0:
+            remaining[meta.key()] -= 1
+        else:
             to_create.append(meta)
-        elif not same_value(current["value"], meta):
-            to_update.append((current, meta))
-    return to_create, to_update
+    obsolete = []
+    for md in existing:
+        k = (md["name"], norm_value(md["value"]))
+        if md["name"] in MANAGED_NAMES and remaining[k] > 0:
+            remaining[k] -= 1
+            obsolete.append(md)
+    return to_create, obsolete
 
 
-def push_element(cli, worker_run_id: str, element_id: str, to_create, to_update, update: bool) -> None:
+def push_element(cli, worker_run_id: str, element_id: str, to_create, obsolete, update: bool) -> None:
+    if update:
+        for md in obsolete:
+            cli.request("DestroyMetaData", id=md["id"])
     if to_create:
         cli.request(
             "CreateMetaDataBulk",
             id=element_id,
             body={"worker_run_id": worker_run_id, "metadata_list": [m.as_api() for m in to_create]},
         )
-    if update:
-        for current, meta in to_update:
-            cli.request("PartialUpdateMetaData", id=current["id"], body={"type": meta.type, "value": meta.value})
 
 
 # --------------------------------------------------------------------------- main
@@ -264,63 +284,63 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="dossier contenant les CSV")
     parser.add_argument("--element-type", default="page", help="type d'élément portant le nom de l'image")
     parser.add_argument("--apply", action="store_true", help="écrire réellement dans Arkindex (sinon simulation)")
-    parser.add_argument("--update", action="store_true", help="avec --apply : corriger les valeurs qui diffèrent")
+    parser.add_argument("--update", action="store_true", help="avec --apply : supprimer les valeurs obsolètes")
     parser.add_argument("--limit", type=int, help="ne traiter que les N premières pages (pour tester)")
     parser.add_argument("--workers", type=int, default=4, help="requêtes parallèles (défaut : 4)")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT, help="chemin du rapport CSV")
     args = parser.parse_args()
 
+    for path in (args.data_dir / EMIGRES_OUT, args.data_dir / SURETE_OUT):
+        if not path.exists():
+            sys.exit(f"{path} introuvable : lancer d'abord scripts/normalize_metadata.py")
+
+    warnings: list[str] = []
+    dossiers = load_dossiers(args.data_dir / EMIGRES_OUT, EMIGRES_DOSSIER, EMIGRES_PERSONNE, warnings)
+    dossiers += load_dossiers(args.data_dir / SURETE_OUT, SURETE_DOSSIER, SURETE_PERSONNE, warnings)
+
     cli = get_client()
     worker_run_id = get_worker_run_id()
-
     pages = fetch_pages(cli, args.corpus, args.element_type)
     print(f"{len(pages)} éléments « {args.element_type} » dans le corpus")
 
-    warnings: list[str] = []
-    mapping: dict[str, Assignment] = {}
-    mapping.update(map_emigres(args.data_dir / EMIGRES_CSV, pages, warnings))
-    mapping.update(map_surete(args.data_dir / SURETE_CSV, pages, warnings))
-    for w in warnings:
+    mapping, problems = assign_pages(dossiers, pages)
+    for w in warnings + problems:
         print("ATTENTION :", w, file=sys.stderr)
 
-    # Pages d'une série connue mais rattachées à aucun dossier : utile pour le contrôle
-    known_prefixes = {parse_image(n)[0] for n in mapping}
+    ranks = page_ranks(mapping, local_image_names(args.data_dir))
+
+    known_prefixes = {d.first[0] for d in mapping.values()}
     orphans = sorted(n for n in pages if n not in mapping and (p := parse_image(n)) and p[0] in known_prefixes)
 
-    names = sorted(mapping)
-    if args.limit:
-        names = names[: args.limit]
-
+    names = sorted(mapping)[: args.limit] if args.limit else sorted(mapping)
     rows, jobs = [], []
     for name in names:
-        a, el = mapping[name], pages[name]
-        to_create, to_update = plan_element(el, a.metadata)
-        status = "a_jour"
-        if to_create:
-            status = "a_creer"
-        if to_update:
-            status = "a_mettre_a_jour" if args.update else ("conflit" if not to_create else "a_creer+conflit")
+        d, el = mapping[name], pages[name]
+        wanted = [Meta("page_dossier", float(ranks[name]), "numeric"), *d.metadata]
+        to_create, obsolete = plan_element(el, wanted)
+        if to_create or (obsolete and args.update):
+            status = "a_ecrire"
+            jobs.append((len(rows), el["id"], to_create, obsolete))
+        else:
+            status = "a_jour" if not obsolete else "a_jour+obsoletes"
         rows.append({
-            "page": name, "element_id": el["id"], "fonds": a.fonds, "repertoire": a.repertoire,
-            "description": a.description, "statut": status,
-            "a_creer": ", ".join(m.name for m in to_create),
-            "differences": "; ".join(f"{m.name}: {c['value']!r} -> {m.value!r}" for c, m in to_update),
+            "page": name, "element_id": el["id"], "fonds": d.fonds, "repertoire": d.repertoire,
+            "dossier": d.label, "page_dossier": ranks[name], "statut": status, "nb_a_creer": len(to_create),
+            "a_creer": " ; ".join(f"{m.name}={m.value}" for m in to_create),
+            "obsoletes": " ; ".join(f"{md['name']}={md['value']}" for md in obsolete),
         })
-        if to_create or (to_update and args.update):
-            jobs.append((len(rows) - 1, el["id"], to_create, to_update))
     rows += [{"page": n, "element_id": pages[n]["id"], "statut": "non_rattachee"} for n in orphans]
 
     if args.apply and jobs:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futures = {
-                pool.submit(push_element, cli, worker_run_id, eid, c, u, args.update): i for i, eid, c, u in jobs
-            }
+            futures = {pool.submit(push_element, cli, worker_run_id, eid, c, o, args.update): i
+                       for i, eid, c, o in jobs}
             for fut in tqdm(as_completed(futures), total=len(futures), desc="Envoi des métadonnées", unit="page"):
                 i = futures[fut]
                 try:
                     fut.result()
                     rows[i]["statut"] = "ecrit"
-                except Exception as e:  # noqa: BLE001 - on veut continuer et tout consigner
+                except Exception as e:  # noqa: BLE001 - on continue et on consigne
                     rows[i]["statut"] = f"erreur: {e}"
 
     args.report.parent.mkdir(parents=True, exist_ok=True)

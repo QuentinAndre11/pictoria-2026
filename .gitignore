@@ -49,3 +49,6 @@ wandb/
 
 # Projets Panoptic
 panoptic/
+
+# Notebooks personnels (non suivis)
+notebooks/nettoyage_metadonnees.ipynb
