@@ -21,6 +21,3 @@ yolo = [
 ner = [
     "transformers>=5.27.1",
 ]
-presentation = [
-    "python-pptx>=1.0.2",
-]

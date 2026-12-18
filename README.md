@@ -22,7 +22,6 @@ Il faut [uv](https://docs.astral.sh/uv/). Python 3.12 est installé automatiquem
 git clone git@github.com:QuentinAndre11/pictoria-2026.git
 cd pictoria-2026
 uv sync                        # scripts Arkindex et notebooks
-uv sync --extra presentation   # + python-pptx, pour générer la présentation
 uv sync --all-extras           # + ultralytics (YOLO) et transformers (NER)
 cp .env.example .env           # puis compléter .env
 ```
@@ -111,13 +110,9 @@ Les notebooks sont versionnés avec leurs sorties : on peut lire les résultats 
 
 ## Présentation
 
-```bash
-uv sync --extra presentation
-uv run python presentation/build_deck_v2.py
-```
-
-Le script produit `presentation/PictorIA_2026_Emigres_Surete_v2.pptx` à partir de
-`presentation/figures/` (non versionné, comme toutes les images) et du CSV de la Sûreté.
+La présentation finale (10 minutes) est `presentation/PictorIA_2026_Emigres_Surete.odp`. Sa version
+longue, avec tous les chiffres et les réserves, est
+[presentation/version_longue.md](presentation/version_longue.md).
 
 ## Clustering
 

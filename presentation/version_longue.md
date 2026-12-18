@@ -152,7 +152,8 @@ Avant de lire une seule page, l'année d'ouverture des dossiers donne une chrono
   en 1939.
 - Le fichier s'arrête net en 1940 : 1 480 dossiers se terminent cette année-là, 4 seulement après. C'est cohérent
   avec la saisie des archives en 1940.
-- Une première marche est visible vers 1909, où le rythme passe de quelques dizaines à environ 150 dossiers par an.
+- Une première marche est visible vers 1909 : de 41 dossiers ouverts par an en moyenne de 1900 à 1908, on passe à
+  130 de 1910 à 1918.
 
 **Hypothèse à confronter aux historiens**
 
@@ -620,10 +621,10 @@ donnés ici portent sur de petits échantillons.
 | Journal du nettoyage et des anomalies | `notebooks/nettoyage_metadonnees.ipynb` |
 | Analyse du run YOLO | `notebooks/analyse_run_yolo_surete.ipynb`, sorties dans `outputs/yolo_sureté/` |
 | Évaluation HTR + LLM | `notebooks/analyse_ner_llm_emigres.ipynb`, sorties dans `outputs/` |
-| Présentation (10 min) | `presentation/PictorIA_2026_Emigres_Surete.odp` (version finale, retouchée à la main à partir de `presentation/build_deck_v2.py` → `PictorIA_2026_Emigres_Surete_v2.pptx`) |
+| Présentation (10 min) | `presentation/PictorIA_2026_Emigres_Surete.odp` |
 
-Les chiffres de la section 3 sont recalculés par `build_deck_v2.py` à partir de
-`Fichier_Central_Sureté_metadonnees.csv` ; ceux des sections 6.5 et 6.3, à partir des JSON de Mistral et de Gemma.
+Les chiffres de la section 3 sont calculés à partir de `Fichier_Central_Sureté_metadonnees.csv` (année de début de
+chaque dossier), dans `notebooks/nettoyage_metadonnees.ipynb`, section 2.2 bis ; ceux des sections 6.3 et 6.5, à partir des JSON de Mistral et de Gemma.
 
 ## Correspondance avec les diapos
 
