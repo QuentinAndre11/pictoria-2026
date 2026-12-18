@@ -37,10 +37,11 @@ CLASS_TO_TYPE = {
     "Tampon date": "dates",  # existe déjà (« Tampon dates »)
     "Tampon Directeur général": "directeur",  # existe déjà (« Directeur »)
     "Timbre fiscal": "timbre",  # existe déjà (« Timbre fiscal »)
-    "Tampon Expulsé": "tampon_expulse",
-    "Tampon Expulsion rectangle": "tampon_expulsion_rectangle",
-    "Tampon fichier central": "tampon_fichier_central",
-    "Tampon Fichier central rond": "tampon_fichier_central_rond",
+    # tous les tampons sont regroupés dans un seul type (cf. arkindex_merge_types.py), sauf les dates
+    "Tampon Expulsé": "tampon",
+    "Tampon Expulsion rectangle": "tampon",
+    "Tampon fichier central": "tampon",
+    "Tampon Fichier central rond": "tampon",
 }
 
 
@@ -81,6 +82,7 @@ def main() -> int:
     by_type = Counter(slug for _, slug in plan)
     to_create = sorted({slug for slug in by_type if slug not in existing_types})
     class_of = {v: k for k, v in CLASS_TO_TYPE.items()}
+    class_of["tampon"] = "Tampon"  # type commun à plusieurs classes
     print("\nConversions prévues :")
     for slug, n in sorted(by_type.items()):
         flag = " (type à créer)" if slug in to_create else ""
