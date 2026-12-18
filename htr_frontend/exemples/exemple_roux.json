@@ -1,0 +1,61 @@
+{
+  "subject": "Réintégration des biens et radiation de la liste des émigrés suite au décès du citoyen Roux",
+  "type": "Arrêté administratif",
+  "score": 4.5,
+  "personnes": [
+    {
+      "nom": "Seytre",
+      "prenom": null,
+      "sexe": "H",
+      "age": null,
+      "date_naissance": null,
+      "profession": "Procureur",
+      "lieux": [
+        {
+          "nom": "Saint Paul du Var",
+          "type": "Commune"
+        }
+      ]
+    },
+    {
+      "nom": "Roux",
+      "prenom": null,
+      "sexe": "H",
+      "age": null,
+      "date_naissance": null,
+      "profession": "Membre d'une administration provisoire",
+      "lieux": [
+        {
+          "nom": "Saint Paul du Var",
+          "type": "Commune"
+        },
+        {
+          "nom": "Marseille",
+          "type": "Commune/District"
+        },
+        {
+          "nom": "Rove",
+          "type": "Quartier"
+        }
+      ]
+    }
+  ],
+  "lieux": [
+    {
+      "nom": "Département des Bouches du Rhône",
+      "type": "Département"
+    },
+    {
+      "nom": "Saint Paul du Var",
+      "type": "Commune"
+    },
+    {
+      "nom": "Marseille",
+      "type": "Commune/District"
+    },
+    {
+      "nom": "Rove",
+      "type": "Quartier"
+    }
+  ]
+}

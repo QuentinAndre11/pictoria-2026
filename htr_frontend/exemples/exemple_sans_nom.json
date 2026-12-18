@@ -1,0 +1,66 @@
+{
+  "subject": "Procès-verbal de saisie de grains chez un fermier du terroir d'Aubagne",
+  "type": "Procès-verbal",
+  "score": 3,
+  "personnes": [
+    {
+      "nom": "Gueidon",
+      "prenom": "Joseph",
+      "sexe": "H",
+      "age": 42,
+      "date_naissance": null,
+      "profession": "Fermier",
+      "lieux": [
+        {
+          "nom": "Aubagne",
+          "type": "Commune"
+        },
+        {
+          "nom": null,
+          "type": "Bastide"
+        }
+      ]
+    },
+    {
+      "nom": null,
+      "prenom": null,
+      "sexe": "F",
+      "age": null,
+      "date_naissance": null,
+      "profession": "Domestique",
+      "lieux": [
+        {
+          "nom": null,
+          "type": "Bastide"
+        }
+      ]
+    },
+    {
+      "nom": null,
+      "prenom": null,
+      "sexe": "H",
+      "age": null,
+      "date_naissance": null,
+      "profession": "Commissaire",
+      "lieux": []
+    }
+  ],
+  "lieux": [
+    {
+      "nom": "Département des Bouches du Rhône",
+      "type": "Département"
+    },
+    {
+      "nom": "Aubagne",
+      "type": "Commune"
+    },
+    {
+      "nom": null,
+      "type": "Bastide"
+    },
+    {
+      "nom": null,
+      "type": "Grenier"
+    }
+  ]
+}
