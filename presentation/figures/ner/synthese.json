@@ -1,0 +1,11 @@
+{
+ "pages Mistral (dont sans sortie)": "224 (13)",
+ "pages Gemma": "86",
+ "rappel émigré, page (exact / exact+variante), Mistral": "50% / 77%",
+ "rappel émigré, page (exact / exact+variante), Gemma": "38% / 55%",
+ "pages communes, rappel exact+variante (Gemma / Mistral)": "53% / 81%",
+ "est_emigre : précision / rappel": "96% / 79%",
+ "initiale R lue N": "21%",
+ "Gemma : pages au score ≥ 4,5": "77%",
+ "durée moyenne par page (Mistral)": "2.0 s"
+}

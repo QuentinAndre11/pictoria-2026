@@ -30,7 +30,7 @@ Panoptic est une application autonome dont les dépendances sont lourdes. Ne pas
 3. **Détection d'images dans les pages** : labellisation dans Arkindex, puis entraînement d'un YOLO.
 4. **NER** sur le texte HTR, et classification « sensé / insensé » des images à partir de ce texte.
 
-Identifiants Arkindex dans `.env` : `ARKINDEX_URL`, `ARKINDEX_TOKEN`, `ARKINDEX_WORKER_RUN_ID`. Ne jamais afficher ni copier le token.
+Identifiants Arkindex dans `.env` (modèle : `.env.example`) : `ARKINDEX_URL`, `ARKINDEX_TOKEN`, `ARKINDEX_WORKER_RUN_ID`. Ne jamais afficher ni copier le token. `PICTORIA_DATA_DIR` y fixe le dossier des données (défaut : le chemin ci-dessous). Le mode d'emploi pour l'équipe est dans `README.md` : le tenir à jour quand un script ou une commande change.
 
 ## Données
 

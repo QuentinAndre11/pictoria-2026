@@ -23,6 +23,7 @@ Fonctions principales pour une personne de la Sûreté :
 
 Utilisation :
     uv run python scripts/normalize_metadata.py [--data-dir DOSSIER]
+(par défaut, DOSSIER = variable PICTORIA_DATA_DIR, définie dans le shell ou dans `.env`)
 """
 
 from __future__ import annotations
@@ -35,8 +36,12 @@ from collections import Counter
 from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 
-DEFAULT_DATA_DIR = Path("/mnt/c/Users/quent/Desktop/hackhaton/data")
+# Dossier des données : variable PICTORIA_DATA_DIR (shell ou `.env` à la racine du dépôt),
+# sinon le chemin de la machine d'origine.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+DEFAULT_DATA_DIR = Path(os.environ.get("PICTORIA_DATA_DIR", "/mnt/c/Users/quent/Desktop/hackhaton/data"))
 EMIGRES_DIR = Path("02_Emigres_Revolution_française")
 SURETE_DIR = Path("06_Fichier_Central_Surete")
 EMIGRES_CSV = EMIGRES_DIR / "2_emigres.csv"
