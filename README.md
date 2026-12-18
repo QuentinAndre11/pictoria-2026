@@ -73,12 +73,20 @@ scripts qui écrivent dans Arkindex font une **simulation** par défaut : rien n
 | [scripts/arkindex_metadata.py](scripts/arkindex_metadata.py) | Rattache chaque page Arkindex à son dossier et y ajoute les métadonnées (dossier, personnes, rang de la page). Écrit un rapport dans `outputs/`. |
 | [scripts/arkindex_classes_to_types.py](scripts/arkindex_classes_to_types.py) | Donne à chaque zone annotée le type d'élément de sa classe, pour l'export YOLO. |
 | [scripts/arkindex_merge_types.py](scripts/arkindex_merge_types.py) | Fusionne plusieurs types d'élément en un seul (ex. tous les tampons). |
+| [scripts/arkindex_export_annotations.py](scripts/arkindex_export_annotations.py) | Lecture seule : exporte dans `data/` (non versionné) les zones annotées à la main dans Arkindex (`data/arkindex/annotations.json` et `.csv` : type, classes, polygone, page, dossier), les pages avec leurs métadonnées (`pages.json`), et copie les JSON de métadonnées nettoyées dans `data/metadata/`. |
 | [scripts/arkindex_env.py](scripts/arkindex_env.py) | Connexion à Arkindex à partir de `.env`, utilisée par les autres scripts. |
 | [scripts/lighton_transcription.py](scripts/lighton_transcription.py) | Transcrit les pages avec LightOnOCR-3-4B (GPU conseillé) : un `.md` par page dans `outputs/<dossier>_ocr/`. |
 | [scripts/extraction_info_texte.py](scripts/extraction_info_texte.py) | Extrait sujet, type, personnes et lieux de chaque transcription avec Gemma 4 servi par Ollama : un JSON par page dans `outputs/<dossier>_analyses/`. |
 | [scripts/ner_extraction_emigres.py](scripts/ner_extraction_emigres.py) | Émigrés, autre version de l'extraction : Mistral (Ollama ou API) avec les émigrés attendus du dossier dans le prompt, sortie validée et normalisée, `resume.csv` + `pages.csv` dans `outputs/resultats_<modèle>_<dossier>/` (entrée de `enrichir_metadata.py`). |
 | [scripts/enrichir_metadata.py](scripts/enrichir_metadata.py) | Émigrés : aligne les personnes extraites par LLM (`resume.csv`, `pages.csv`) sur les émigrés attendus (`resume_aligne.csv`), puis enrichit chaque dossier de `2_emigres_normalized.json` avec l'extraction (`2_emigres_enrichi.json`). |
 | [scripts/ner_exporter_sets.py](scripts/ner_exporter_sets.py) | Émigrés : exporte `2_emigres_enrichi.json` en deux CSV à plat, `set_pages.csv` (une ligne par image) et `set_personnes.csv` (une ligne par personne). |
+
+Récupérer les labellisations et les métadonnées nettoyées (dans `data/`, ignoré par git) :
+
+```bash
+uv run python scripts/arkindex_export_annotations.py                    # zones manuelles seulement
+uv run python scripts/arkindex_export_annotations.py --include-workers  # + régions Kraken
+```
 
 Ordre d'exécution pour les métadonnées :
 
