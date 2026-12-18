@@ -76,6 +76,9 @@ scripts qui écrivent dans Arkindex font une **simulation** par défaut : rien n
 | [scripts/arkindex_env.py](scripts/arkindex_env.py) | Connexion à Arkindex à partir de `.env`, utilisée par les autres scripts. |
 | [scripts/lighton_transcription.py](scripts/lighton_transcription.py) | Transcrit les pages avec LightOnOCR-3-4B (GPU conseillé) : un `.md` par page dans `outputs/<dossier>_ocr/`. |
 | [scripts/extraction_info_texte.py](scripts/extraction_info_texte.py) | Extrait sujet, type, personnes et lieux de chaque transcription avec Gemma 4 servi par Ollama : un JSON par page dans `outputs/<dossier>_analyses/`. |
+| [scripts/ner_extraction_emigres.py](scripts/ner_extraction_emigres.py) | Émigrés, autre version de l'extraction : Mistral (Ollama ou API) avec les émigrés attendus du dossier dans le prompt, sortie validée et normalisée, `resume.csv` + `pages.csv` dans `outputs/resultats_<modèle>_<dossier>/` (entrée de `enrichir_metadata.py`). |
+| [scripts/enrichir_metadata.py](scripts/enrichir_metadata.py) | Émigrés : aligne les personnes extraites par LLM (`resume.csv`, `pages.csv`) sur les émigrés attendus (`resume_aligne.csv`), puis enrichit chaque dossier de `2_emigres_normalized.json` avec l'extraction (`2_emigres_enrichi.json`). |
+| [scripts/ner_exporter_sets.py](scripts/ner_exporter_sets.py) | Émigrés : exporte `2_emigres_enrichi.json` en deux CSV à plat, `set_pages.csv` (une ligne par image) et `set_personnes.csv` (une ligne par personne). |
 
 Ordre d'exécution pour les métadonnées :
 
