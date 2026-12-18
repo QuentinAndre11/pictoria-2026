@@ -3,25 +3,34 @@
 Entrées :
     RESULTATS/resume.csv     une ligne par personne extraite (sortie de l'extraction par LLM)
     RESULTATS/pages.csv      une ligne par page
-    2_emigres_normalized.json  sortie de scripts/normalize_metadata.py
+    2_emigres_normalized.json  sortie de scripts/normalize_metadata.py (défaut : dans
+                               PICTORIA_DATA_DIR/02_Emigres_Revolution_française, ou --meta)
 Sorties (dans RESULTATS) :
     resume_aligne.csv        resume.csv + nom, prénom et mention corrigés
     2_emigres_enrichi.json   un objet par dossier, avec la clé `enrichissement`
 
 Utilisation :
-    uv run python scripts/enrichir_metadata.py RESULTATS --meta FICHIER_JSON
-(nécessite rapidfuzz et unidecode)
+    uv sync --extra ner_emigres
+    uv run python scripts/enrichir_metadata.py RESULTATS
+(RESULTATS = dossier écrit par scripts/ner_extraction_emigres.py)
 """
 
 import argparse
 import csv
 import json
+import os
 import re
 from collections import Counter
 from pathlib import Path
 
+from dotenv import load_dotenv
 from rapidfuzz import fuzz
 from unidecode import unidecode
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+DATA_DIR = Path(os.environ.get("PICTORIA_DATA_DIR", "/mnt/c/Users/quent/Desktop/hackhaton/data"))
+DEFAULT_META = DATA_DIR / "02_Emigres_Revolution_française" / "2_emigres_normalized.json"
 
 SEUIL = 75
 """Score rapidfuzz minimal (0-100) pour accepter une correspondance floue."""
@@ -267,7 +276,8 @@ def enrichir(resultats: Path, meta: list[dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("resultats", type=Path, help="dossier contenant resume.csv et pages.csv")
-    parser.add_argument("--meta", type=Path, required=True, help="chemin de 2_emigres_normalized.json")
+    parser.add_argument("--meta", type=Path, default=DEFAULT_META,
+                        help="chemin de 2_emigres_normalized.json (défaut : dans PICTORIA_DATA_DIR)")
     args = parser.parse_args()
 
     with open(args.meta, encoding="utf-8") as fh:

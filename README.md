@@ -99,6 +99,18 @@ ollama serve & ollama pull gemma4                 # LLM local
 uv run python scripts/extraction_info_texte.py   # outputs/…_ocr/ -> outputs/…_analyses/
 ```
 
+NER des émigrés avec Mistral, guidé par les métadonnées, puis enrichissement des dossiers et
+export à plat (résultats livrés : `outputs/2_emigres_enrichi.json`, `outputs/set_pages.csv`,
+`outputs/set_personnes.csv`, à partir de `outputs/resultats_mistral-small-latest_…/`) :
+
+```bash
+uv sync --extra ner_emigres
+uv run python scripts/ner_extraction_emigres.py --backend mistral   # MISTRAL_API_KEY dans .env ; sans --backend : mistral-nemo via Ollama
+R=outputs/resultats_mistral-small-latest_F_7_4954_3_BouchesduRhone_ocr
+uv run python scripts/enrichir_metadata.py $R    # -> $R/resume_aligne.csv, $R/2_emigres_enrichi.json
+uv run python scripts/ner_exporter_sets.py $R    # -> $R/set_pages.csv, $R/set_personnes.csv
+```
+
 Les JSON produits s'ouvrent dans le visualiseur [htr_frontend/](htr_frontend/README.md)
 (React + Vite, Node.js 20 ou plus : `cd htr_frontend && npm install && npm run dev`).
 

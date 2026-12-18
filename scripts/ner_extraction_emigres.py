@@ -6,17 +6,20 @@ sortie est validée et normalisée (sexe, âge, état civil déduit de la mentio
 sont des CSV prêts pour scripts/enrichir_metadata.py.
 
 Entrées :
-    TRANSCRIPTIONS/*.md        une transcription par page (ex. sortie de lighton_transcription.py)
-    2_emigres_normalized.json  sortie de scripts/normalize_metadata.py
+    TRANSCRIPTIONS/*.md        une transcription par page (sortie de lighton_transcription.py ;
+                               défaut : outputs/F_7_4954_3_BouchesduRhone_ocr)
+    2_emigres_normalized.json  sortie de scripts/normalize_metadata.py (défaut : dans
+                               PICTORIA_DATA_DIR/02_Emigres_Revolution_française, ou --meta)
 Sorties (dans outputs/resultats_<modèle>_<TRANSCRIPTIONS>/, ou --out) :
     <page>.json                type de page, sujet et personnes extraites
     resume.csv                 une ligne par personne extraite
     pages.csv                  une ligne par page, avec son statut (ok, erreur, degenere, archivistique)
 
 Utilisation :
-    uv run python scripts/ner_extraction_emigres.py TRANSCRIPTIONS --meta FICHIER_JSON
-    uv run python scripts/ner_extraction_emigres.py TRANSCRIPTIONS --meta FICHIER_JSON --backend mistral
-(nécessite pydantic, et ollama ou mistralai ; avec --backend mistral, la clé dans MISTRAL_API_KEY)
+    uv sync --extra ner_emigres
+    uv run python scripts/ner_extraction_emigres.py [TRANSCRIPTIONS]                     # Ollama local
+    uv run python scripts/ner_extraction_emigres.py [TRANSCRIPTIONS] --backend mistral   # API Mistral
+(avec --backend mistral, la clé est lue dans MISTRAL_API_KEY, du shell ou de `.env`)
 """
 
 import argparse
@@ -28,7 +31,14 @@ import time
 from pathlib import Path
 from typing import Literal, Optional, get_args
 
+from dotenv import load_dotenv
 from pydantic import BaseModel, field_validator, model_validator
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+DATA_DIR = Path(os.environ.get("PICTORIA_DATA_DIR", "/mnt/c/Users/quent/Desktop/hackhaton/data"))
+DEFAULT_META = DATA_DIR / "02_Emigres_Revolution_française" / "2_emigres_normalized.json"
+DEFAULT_TRANSCRIPTIONS = PROJECT_ROOT / "outputs" / "F_7_4954_3_BouchesduRhone_ocr"
 
 TypePage = Literal["couverture", "petition", "certificat", "deliberation", "arrete",
                    "acte_etat_civil", "acte_notarie", "correspondance", "liste", "autre"]
@@ -176,21 +186,25 @@ def ecrire_csv(chemin: Path, lignes: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("transcriptions", type=Path, help="dossier des transcriptions .md")
-    parser.add_argument("--meta", type=Path, required=True, help="chemin de 2_emigres_normalized.json")
+    parser.add_argument("transcriptions", type=Path, nargs="?", default=DEFAULT_TRANSCRIPTIONS,
+                        help="dossier des transcriptions .md (défaut : outputs/F_7_4954_3_BouchesduRhone_ocr)")
+    parser.add_argument("--meta", type=Path, default=DEFAULT_META,
+                        help="chemin de 2_emigres_normalized.json (défaut : dans PICTORIA_DATA_DIR)")
     parser.add_argument("--backend", choices=["ollama", "mistral"], default="ollama")
     parser.add_argument("--model", help="nom du modèle (défaut : mistral-nemo / mistral-small-latest)")
     parser.add_argument("--out", type=Path, help="dossier de sortie")
     args = parser.parse_args()
 
     modele = args.model or MODELE_PAR_DEFAUT[args.backend]
-    out = args.out or Path("outputs") / f"resultats_{modele.replace(':', '_')}_{args.transcriptions.name}"
+    out = args.out or PROJECT_ROOT / "outputs" / f"resultats_{modele.replace(':', '_')}_{args.transcriptions.name}"
     out.mkdir(parents=True, exist_ok=True)
     with open(args.meta, encoding="utf-8") as fh:
         meta = json.load(fh)
     client = None
     if args.backend == "mistral":
         from mistralai.client import Mistral
+        if not os.environ.get("MISTRAL_API_KEY"):
+            parser.error("MISTRAL_API_KEY manquante (shell ou .env)")
         client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
 
     lignes, pages = [], []

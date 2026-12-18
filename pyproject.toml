@@ -31,3 +31,10 @@ lighton_transcription = [
     "torchvision",
     "packaging>=24.2",
 ]
+ner-emigres = [
+    "mistralai>=3.12.0",
+    "ollama>=0.6.5",
+    "pydantic>=2.14.4",
+    "rapidfuzz>=4.0.1",
+    "unidecode>=1.4.0",
+]
