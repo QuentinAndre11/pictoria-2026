@@ -1,3 +1,18 @@
+"""Extraction d'informations (sujet, type, personnes, lieux) des transcriptions avec un LLM local.
+
+Le modèle (gemma4 par défaut) est servi par Ollama : `ollama serve`, puis `ollama pull gemma4`.
+
+Utilisation, depuis la racine du dépôt :
+    uv sync --extra extraction_info_text
+    uv run python scripts/extraction_info_texte.py [--input DOSSIER] [--out DOSSIER]
+
+Par défaut, lit les transcriptions de outputs/F_7_4954_3_BouchesduRhone_ocr/ (sortie de
+lighton_transcription.py) et écrit un JSON par page dans
+outputs/F_7_4954_3_BouchesduRhone_analyses/. Les pages déjà traitées sont sautées.
+Ces JSON s'ouvrent dans le visualiseur htr_frontend/.
+"""
+
+import argparse
 import json
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -50,19 +65,31 @@ agent = Agent(
     structured_output_model=Transcript,
 )
 
-INPUT_ROOT = Path("../data/F_7_4954_3_BouchesduRhone_ocr") # transcriptions ici (testé avec .md mais aussi .txt e.g.)
-OUTPUT_ROOT = Path("../outputs/F_7_4954_3_BouchesduRhone_ocr") # enregistrement ici
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_INPUT = PROJECT_ROOT / "outputs" / "F_7_4954_3_BouchesduRhone_ocr"
 
-if __name__ == "__main__":
-    for t in Path(INPUT_ROOT).iterdir():
-        if (OUTPUT_ROOT / t.name).exists() or not t.is_file():
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Extraction d'informations des transcriptions (Ollama)")
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT,
+                        help="dossier des transcriptions (.md, .txt...)")
+    parser.add_argument("--out", type=Path, default=None,
+                        help="dossier de sortie (défaut : outputs/<entrée sans _ocr>_analyses)")
+    args = parser.parse_args()
+
+    input_root = args.input
+    output_root = args.out or PROJECT_ROOT / "outputs" / (input_root.name.removesuffix("_ocr") + "_analyses")
+    output_root.mkdir(parents=True, exist_ok=True)
+
+    for t in sorted(input_root.iterdir()):
+        out_file = output_root / f"{t.stem}.json"
+        if out_file.exists() or not t.is_file() or t.stem.endswith("_error"):
             continue
 
         # Réinitialise la mémoire de l'agent entre chaque fichier !
         agent.messages.clear()
 
-        with open(t, "r", encoding="utf-8") as file:
-            transcript_text = file.read()
+        transcript_text = t.read_text(encoding="utf-8")
 
         print(f"Traitement de : {t}")
         prompt = f"Analyse la transcription suivante :\n[TRANSCRIPTION]\n{transcript_text}"
@@ -72,8 +99,14 @@ if __name__ == "__main__":
             data = agent_response.structured_output.model_dump()
             print(json.dumps(data, ensure_ascii=False, indent=2))
         except MaxTokensReachedException:
-            partial_response = agent.messages[-1]["content"][0]["text"]
-            data = partial_response = agent.messages[-1]["content"][0]["text"]
-        # Sauvegarde (attention : écrase le fichier d'origine dans data/)
-        with open(OUTPUT_ROOT / t.name, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
+            # Réponse tronquée : on garde le texte brut pour inspection, dans un fichier à part.
+            partial = agent.messages[-1]["content"][0].get("text", "")
+            (output_root / f"{t.stem}_tronque.txt").write_text(partial, encoding="utf-8")
+            print(f"Réponse tronquée pour {t.name}")
+            continue
+
+        out_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

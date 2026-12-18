@@ -24,7 +24,7 @@ desktop.ini
 .~lock.*#
 
 # Données (elles restent dans /mnt/c/Users/quent/Desktop/hackhaton/data)
-data/
+/data/
 *.jpg
 *.jpeg
 *.png

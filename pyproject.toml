@@ -21,14 +21,13 @@ yolo = [
 ner = [
     "transformers>=5.27.1",
 ]
-
 extraction_info_text = [
-    "strands-agents>=1.65.0",
-    "strands-decider[ollama]>=0.5.0",
+    "strands-agents[ollama]>=1.65.0",
     "pydantic>=2.14.4",
-    "tqdm>=4.67.3"
 ]
-
 lighton_transcription = [
+    "transformers>=5.27.1",
+    "torch",
+    "torchvision",
     "packaging>=24.2",
 ]

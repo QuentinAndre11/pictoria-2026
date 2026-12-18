@@ -22,7 +22,7 @@ Il faut [uv](https://docs.astral.sh/uv/). Python 3.12 est installé automatiquem
 git clone git@github.com:QuentinAndre11/pictoria-2026.git
 cd pictoria-2026
 uv sync                        # scripts Arkindex et notebooks
-uv sync --all-extras           # + ultralytics (YOLO) et transformers (NER)
+uv sync --all-extras           # + YOLO, NER, transcription LightOn et extraction par LLM
 cp .env.example .env           # puis compléter .env
 ```
 
@@ -74,6 +74,8 @@ scripts qui écrivent dans Arkindex font une **simulation** par défaut : rien n
 | [scripts/arkindex_classes_to_types.py](scripts/arkindex_classes_to_types.py) | Donne à chaque zone annotée le type d'élément de sa classe, pour l'export YOLO. |
 | [scripts/arkindex_merge_types.py](scripts/arkindex_merge_types.py) | Fusionne plusieurs types d'élément en un seul (ex. tous les tampons). |
 | [scripts/arkindex_env.py](scripts/arkindex_env.py) | Connexion à Arkindex à partir de `.env`, utilisée par les autres scripts. |
+| [scripts/lighton_transcription.py](scripts/lighton_transcription.py) | Transcrit les pages avec LightOnOCR-3-4B (GPU conseillé) : un `.md` par page dans `outputs/<dossier>_ocr/`. |
+| [scripts/extraction_info_texte.py](scripts/extraction_info_texte.py) | Extrait sujet, type, personnes et lieux de chaque transcription avec Gemma 4 servi par Ollama : un JSON par page dans `outputs/<dossier>_analyses/`. |
 
 Ordre d'exécution pour les métadonnées :
 
@@ -83,6 +85,19 @@ uv run python scripts/arkindex_metadata.py                     # simulation + ra
 uv run python scripts/arkindex_metadata.py --apply --limit 5   # essai sur 5 pages
 uv run python scripts/arkindex_metadata.py --apply             # toutes les pages
 ```
+
+Transcription puis extraction d'informations (Émigrés, Bouches-du-Rhône par défaut ; `--images`
+et `--input` pour un autre dossier) :
+
+```bash
+uv sync --extra lighton_transcription --extra extraction_info_text
+uv run python scripts/lighton_transcription.py   # images de PICTORIA_DATA_DIR -> outputs/…_ocr/
+ollama serve & ollama pull gemma4                 # LLM local
+uv run python scripts/extraction_info_texte.py   # outputs/…_ocr/ -> outputs/…_analyses/
+```
+
+Les JSON produits s'ouvrent dans le visualiseur [htr_frontend/](htr_frontend/README.md)
+(React + Vite, Node.js 20 ou plus : `cd htr_frontend && npm install && npm run dev`).
 
 Préparation des annotations pour YOLO :
 

@@ -25,8 +25,8 @@ Build de production : `npm run build` puis `npm run preview` (fichiers statiques
 - Export de tout le corpus ou d'une analyse en JSON.
 
 Les données sont conservées dans le `localStorage` du navigateur (rien n'est envoyé ailleurs).
-Au premier lancement, 10 analyses d'exemple sont chargées ; « Tout supprimer » vide le corpus.
-Le dossier `exemples/` contient deux fichiers pour tester l'import.
+Au premier lancement, 5 analyses d'exemple sont chargées ; « Tout supprimer » vide le corpus.
+Le dossier `exemples/` contient trois fichiers pour tester l'import (les mêmes analyses que les exemples).
 
 ## Structure
 

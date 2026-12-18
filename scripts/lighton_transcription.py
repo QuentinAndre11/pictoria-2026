@@ -1,8 +1,23 @@
+"""Transcription (HTR) des pages avec LightOnOCR-3-4B.
+
+Utilisation, depuis la racine du dépôt :
+    uv sync --extra lighton_transcription
+    uv run python scripts/lighton_transcription.py [--images DOSSIER] [--out DOSSIER]
+
+Par défaut, les images sont lues dans
+PICTORIA_DATA_DIR/02_Emigres_Revolution_française/F_7_4954_3_BouchesduRhone
+(PICTORIA_DATA_DIR vient du shell ou de `.env`) et un fichier .md par page est écrit dans
+outputs/<nom du dossier d'images>_ocr/. Les pages déjà transcrites sont sautées.
+"""
+
+import argparse
 import gc
+import os
 from pathlib import Path
 
 import torch
 import transformers
+from dotenv import load_dotenv
 from transformers import AutoProcessor, Qwen3_5ForConditionalGeneration  # noqa: E402
 from packaging.version import Version
 from PIL import Image, ImageOps
@@ -13,11 +28,22 @@ from tqdm import tqdm
 # CONFIGURATION -- A PERSONNALISER SI NECESSAIRE
 # ============================================================
 
-# A CHANGER SELON LE CHEMIN DES DONNEES :
-# Doit contenir les fichiers image source. 
-IMG_ROOT = Path("../data/F_7_4954_3_BouchesduRhone")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+DATA_DIR = Path(os.environ.get("PICTORIA_DATA_DIR", "/mnt/c/Users/quent/Desktop/hackhaton/data"))
 
-OUT_DIR = IMG_ROOT.parent / (IMG_ROOT.name + "_ocr")
+parser = argparse.ArgumentParser(description="Transcription des pages avec LightOnOCR-3-4B")
+parser.add_argument(
+    "--images", type=Path,
+    default=DATA_DIR / "02_Emigres_Revolution_française" / "F_7_4954_3_BouchesduRhone",
+    help="dossier des images source",
+)
+parser.add_argument("--out", type=Path, default=None,
+                    help="dossier de sortie (défaut : outputs/<dossier d'images>_ocr)")
+args = parser.parse_args()
+
+IMG_ROOT = args.images
+OUT_DIR = args.out or PROJECT_ROOT / "outputs" / (IMG_ROOT.name + "_ocr")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 MODEL_ID = "lightonai/LightOnOCR-3-4B"
